@@ -17,3 +17,4 @@ This section provides the API documentation for the various components of `jaxpe
 - [diagnostics]({{ site.baseurl }}/docs/api/diagnostics.html): R-hat, ESS, corner/trace plots.
 - [surrogate]({{ site.baseurl }}/docs/api/surrogate.html): Active-learning GP surrogates for expensive, non-differentiable likelihoods.
 - [config]({{ site.baseurl }}/docs/api/config.html): The declarative run configuration — prior and injection distributions, conditioning, budgets, seeds.
+- [drivers]({{ site.baseurl }}/docs/api/drivers.html): The shared end-to-end PE schedule behind the `bin/` relative-binning benchmarks — MAP+Laplace init, warmup/equilibration/production, convergence gating.

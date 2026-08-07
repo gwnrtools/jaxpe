@@ -147,6 +147,36 @@ Versions are derived from git tags by `setuptools-scm`.
   raw amplitudes differ at ~5e-5 because XLA fuses `IMRPhenomD` differently between
   jit graphs. That predates this work and is unrelated to batching.
 
+- **`jaxpe.drivers.relative_binning_pe`**, the shared core of the two `bin/`
+  relative-binning benchmarks. `bin/run_bns_ce_pe.py` (FD, IMRPhenomD) and
+  `bin/run_td_phenomt_pe.py` (TD, IMRPhenomT) had duplicated 670 lines: kernel
+  construction, the MAP+Laplace mode finder, and the whole
+  warmup/equilibration/production schedule. The duplication was not approximate.
+  Compiled and fingerprinted, `run_pe`, `_make_kernel`, `eta_to_q`, `_decimate` and
+  `rank_normalized` had **byte-identical bytecode** in both files; the entire
+  functional difference between the two copies was one leftover
+  `print("H HAS NANS:")` debug block in `map_laplace`, now deleted. Two comments
+  naming a driver-specific benchmark ledger were retargeted, since a module both
+  drivers import cannot name one of them.
+
+  Each driver keeps what genuinely differs — `build_loglike`, `validate_rb`, `main`
+  — and imports `eta_to_q`, `map_laplace` and `run_pe`, the only three names either
+  needs. 1406 lines leave `bin/`; 756 arrive in the library.
+
+  It is a library module rather than a `bin/` script so that it is importable and
+  testable: `bin/` has **zero** test coverage, which left ~570 lines of convergence
+  logic unreachable by the suite. `tests/test_drivers.py` adds the first coverage
+  this code has had.
+
+  The implicit interface is now documented rather than merely present: `run_pe`
+  reads 27 attributes off an `argparse.Namespace`, listed in the module docstring
+  and in `docs/api/drivers.md`. Both drivers define all 27.
+
+  Verified by characterisation baseline, since there was no coverage to rely on:
+  both drivers were run twice *before* the move and shown bitwise reproducible, then
+  again after, with `samples.npz` compared key by key. Every array is bitwise
+  identical across the move.
+
 - **`network_snr` and `distance_for_target_snr`**, replacing the
   build-measure-rescale recipe open-coded at three sites. `h ∝ 1/D` exactly, so the
   target is hit in one measurement with no search.
@@ -180,6 +210,13 @@ Versions are derived from git tags by `setuptools-scm`.
   `bin/profile_sampler_scaling.py` use `jaxpe.gw.lalsim_psd("CE", ...)` instead of a
   `cosmic_explorer_psd` helper duplicated in the first two and loaded by file path in
   the third. Verified bitwise identical at 8 s @ 2048 Hz and 2048 s @ 4096 Hz.
+
+- **A driver run that hits `--max-minutes` is not reproducible block-for-block.**
+  Not a new behaviour, but newly written down (`docs/api/drivers.md`): the
+  production loop breaks on elapsed wall clock, so the block count depends on how
+  fast the machine was. For a deterministic run, put `--max-minutes` beyond reach
+  and bound it with `--max-production-blocks`. This is why the characterisation
+  baselines guarding the extraction above were captured that way.
 
 - **`bin/run_td_phenomt_pe.py`: `--target-snr` no longer changes the analysis
   window.** Its rescale rebuild passed `tukey_alpha=0.0` while the first build used

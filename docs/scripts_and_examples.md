@@ -54,9 +54,11 @@ jaxpe run-pe --config my_run.json --injection inj/inj_0.json --outdir pe/0
 With no `--config` it falls back to smoke-test-scale defaults, which is the fastest way to
 confirm an installation works. `examples/configs/` ships production and PP-campaign
 configurations. The `bin/` drivers below remain the reference for relative binning,
-convergence gating and the `NRSur` waveforms, which the CLI does not expose. `ESIGMA` is
-available via `--waveform esigma` (see [`run-pe`](#jaxpe-run-pe) below and the
-[CLI tutorial](cli_tutorial.md)).
+convergence gating and the `ESIGMA`/`NRSur` waveforms, which the CLI does not expose.
+Their shared sampling schedule — MAP+Laplace initialisation, warmup, equilibration and
+production with flow-assisted global moves — lives in
+[`jaxpe.drivers.relative_binning_pe`]({{ site.baseurl }}/docs/api/drivers.html), so it can
+be imported and reused without copying a driver.
 
 **[➡️ Full CLI tutorial: the configuration format, every flag, worked examples](cli_tutorial.md)**
 
