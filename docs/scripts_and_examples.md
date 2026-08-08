@@ -54,7 +54,9 @@ jaxpe run-pe --config my_run.json --injection inj/inj_0.json --outdir pe/0
 With no `--config` it falls back to smoke-test-scale defaults, which is the fastest way to
 confirm an installation works. `examples/configs/` ships production and PP-campaign
 configurations. The `bin/` drivers below remain the reference for relative binning,
-convergence gating and the `ESIGMA`/`NRSur` waveforms, which the CLI does not expose.
+convergence gating and the `NRSur` waveforms, which the CLI does not expose. `ESIGMA` is
+available via `--waveform esigma` (see [`run-pe`](#jaxpe-run-pe) below and the
+[CLI tutorial](cli_tutorial.md)).
 
 **[➡️ Full CLI tutorial: the configuration format, every flag, worked examples](cli_tutorial.md)**
 
@@ -89,7 +91,63 @@ jaxpe process-samples pe_results/raw_samples.npz
 
 ---
 
-## 5. Profiling & Diagnostics (`bin/`)
+## 5. Production Campaigns (`bin/condor/`, `bin/postprocess_campaign.py`)
+
+For a large method-comparison campaign (many injections × several waveform/sampler
+combinations) run on an HTCondor pool:
+
+1. Generate the shared injection set once, outside the DAG — it is fast
+   (<0.1% of PE wall time) and deterministic, so it does not need to be a job:
+   ```bash
+   jaxpe generate-injections --config examples/configs/campaign_10to80_aligned.json \
+       --n-injections 100 --network H1,L1 --noise zero --psd aligo \
+       --outdir campaign/injections
+   ```
+2. **`bin/condor/generate_campaign_dag.py`** writes the submit files and DAG(s) for the
+   PhenomD+HMC / PhenomD+GPry / ESIGMA+GPry(marginalized_intrinsic) comparison, all
+   analysing the same injection set:
+   ```bash
+   python bin/condor/generate_campaign_dag.py \
+       --config examples/configs/campaign_10to80_aligned.json \
+       --injections-dir campaign/injections --results-dir campaign/results \
+       --n-injections 100 --condor-dir campaign/condor
+   ```
+   This emits: a `smoke.dag` covering injection 0 of each variant (the required
+   single-job debug pass before a full submission); the combined `campaign.dag` with
+   all PE jobs — mutually independent, since each only reads its own pre-generated
+   injection file — plus a final `POSTPROCESS` node that reports across all three
+   tracks once every job has finished or failed; and one `campaign_<variant>.dag` per
+   track, letting a track be submitted and run to completion independently of the
+   others (useful since `phenomd_hmc`, the only variant without GPry's own
+   convergence-based early stopping, is typically much slower than the other two).
+   Each per-track DAG carries its own `POSTPROCESS_<variant>` node, so that track's
+   corner plots and PP plot are produced as soon as its own runs finish, without
+   waiting on the other tracks. `--maxjobs`/`--track-maxjobs` default to `0` (no
+   self-imposed `DAGMAN_MAX_JOBS_SUBMITTED` cap); set them explicitly only to leave
+   headroom for other users on a shared pool.
+3. Submit with `condor_submit_dag campaign/condor/campaign_<variant>.dag` (per track)
+   or `campaign/condor/campaign.dag` (everything). `bin/condor/run_pe_job.sh` and
+   `postprocess_job.sh` are the per-node wrapper scripts the generated submit files
+   invoke.
+4. **`bin/postprocess_campaign.py`** builds the report by itself if you want to
+   re-run it, restrict to a subset of variants, or point it at a results directory
+   that was not produced by the DAG generator above — anything laid out as
+   `<results_dir>/<variant>/<run_id>/` (the `--outdir` of one `run-pe` +
+   `process-samples` pair) works, since variants and runs are auto-discovered from
+   the directory rather than hardcoded:
+   ```bash
+   python bin/postprocess_campaign.py --results-dir campaign/results --outdir campaign/report
+   ```
+   Produces per-run corner plots (with WebP thumbnails for a gallery grid), a
+   per-variant Beta-order-statistic PP plot with per-parameter KS-test p-values
+   (valid whenever `injection.parameters: "prior"`, i.e. the injections were drawn
+   from the recovery prior), and a static `index.html` viewable via `file://` with no
+   server. Missing or failed runs are silently skipped, so the report stays honest
+   about partial completion of a large campaign.
+
+---
+
+## 6. Profiling & Diagnostics (`bin/`)
 
 - **`benchmark_diffrax_compile.py`**: Measures XLA compile-graph sizes versus right-hand-side complexity for JAX ODE solvers.
 - **`profile_sampler_scaling.py`**: Detailed breakdown of fixed-vs-marginal costs for the HMC sampling loop.

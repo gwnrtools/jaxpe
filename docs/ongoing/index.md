@@ -34,6 +34,13 @@ present behaviour, the API Reference is authoritative.
   heterodyned likelihoods in the frequency and time domains.
 - [Status — Relative binning implementation]({{ site.baseurl }}/docs/ongoing/relative_binning_status.html):
   what of that design is built and validated.
+- [Audit — Hardcoded constants]({{ site.baseurl }}/docs/constants.html): every hardcoded
+  numeric literal across the library functioning as a physical or algorithmic boundary,
+  tolerance, or resolution, tracked to a fix or left open.
+- [Literature — GP-surrogate active-learning samplers in GW PE]({{ site.baseurl }}/docs/gpry_gw_pe_literature.html):
+  whether GPry, or the active-learning approach generally, has prior use in LVK/CE/ET PE,
+  and what RIFT's publication record says about the high-SNR GP-robustness failure this
+  campaign hit.
 
 ## Benchmarks
 

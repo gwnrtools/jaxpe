@@ -37,8 +37,9 @@ result directory always records the physics that produced it.
 
 The drivers in [`bin/`]({{ site.baseurl }}/docs/scripts_and_examples.html) remain the
 reference for the benchmarks on this site and for features the CLI does not expose —
-relative binning, convergence gating, `ESIGMA`/`NRSur` waveforms. `bin/run_bns_ce_pe.py`
-is the one every benchmark here runs.
+relative binning, convergence gating, `NRSur` waveforms. (`ESIGMA` is available through
+the CLI via `--waveform esigma`, below.) `bin/run_bns_ce_pe.py` is the one every
+benchmark here runs.
 
 > **Everything below was executed against the current `jaxpe/cli.py`.** Flag lists,
 > defaults, output shapes and error messages are transcribed from real runs, not from the
@@ -167,6 +168,7 @@ with `_` are comments and are ignored — JSON has none of its own.
 | `sampler` | any field of `GlobalLocalConfig` — chains, loops, flow architecture, adaptation |
 | `ns` | `nlive`, `num_repeats`, `precision_criterion`, `nprior`, `max_ncalls`, `verbosity` |
 | `gpry` | `n_initial`, `max_total`, `max_initial`, `acquisition`, reference-bounds width |
+| `esigma` | `modes`, `rad_pn_order`, `mode_pn_order`, `ode_eps`, `n_ode_grid`, `max_ode_steps`, taper widths — forwarded to `ESIGMAInspiral`; only read for `--waveform esigma` |
 
 ### Distributions
 
@@ -297,6 +299,8 @@ waveform, network and hardware.
 python -m jaxpe.cli generate-injections --outdir DIR [--config FILE] [--n-injections N]
                                         [--seed S] [--fiducial] [--network H1,L1]
                                         [--noise {zero,gaussian}] [--psd aligo|NAME|PATH]
+                                        [--target-snr-range LOW HIGH]
+                                        [--target-snr-waveform {phenomd,esigma}]
 ```
 
 Draws `N` **distinct** injections and writes them as `inj_0.json … inj_{N-1}.json` into
@@ -312,6 +316,22 @@ Draws `N` **distinct** injections and writes them as `inj_0.json … inj_{N-1}.j
 | `--network` | `H1,L1` | recorded in the file; `run-pe` uses it unless overridden |
 | `--noise` | `zero` | recorded in the file; `run-pe` uses it unless overridden |
 | `--psd` | `aligo` | recorded in the file; a name or a two-column ASCII PSD path |
+| `--target-snr-range LOW HIGH` | off | redraw only `luminosity_distance` (via `distance_for_target_snr`) so the network SNR under `--target-snr-waveform` is ~Uniform(LOW, HIGH); every other parameter is drawn exactly as without this flag |
+| `--target-snr-waveform` | `phenomd` | `phenomd` or `esigma` — SNR is a per-waveform quantity, so pick whichever variant's SNR floor the set needs to guarantee |
+
+`--target-snr-range` exists for building a population that spans a controlled SNR range —
+e.g. a method-comparison campaign that needs both marginal and loud detections — without
+disturbing the rest of the draw. Same seed, same `chirp_mass`/`mass_ratio`/spins/sky
+position/time as an unflagged draw; only distance (and therefore SNR) changes:
+
+```console
+$ python -m jaxpe.cli generate-injections --n-injections 1 --seed 0 \
+    --target-snr-range 15 60 --target-snr-waveform phenomd --outdir demo/inj_snr
+Saved injection 0 to demo/inj_snr/inj_0.json (Mc=19.77, q=0.77, D=676 Mpc, target SNR=24.8)
+```
+
+The file's `metadata` records `target_snr_waveform` alongside the usual `network`/`noise`/`psd`,
+so the SNR convention an injection set was built under stays attached to it.
 
 Truths are drawn from `injection.parameters` in the configuration. With the defaults that
 is uniform in chirp mass $$(15, 45)\,M_\odot$$, mass ratio $$(0.3, 1.0)$$, aligned spins
@@ -427,10 +447,14 @@ the configuration instead, where the containment is checked for you.
 ```bash
 python -m jaxpe.cli run-pe --injection FILE --outdir DIR [--config FILE]
                            [--sampler {hmc,mala,ns,gpry}]
-                           [--likelihood {full,marginalized_phase_distance}]
+                           [--likelihood {full,marginalized_phase_distance,marginalized_intrinsic}]
+                           [--waveform {auto,phenomd,phenomt,phenomthm,esigma}]
                            [--domain {td,fd}] [--network ...] [--noise {zero,gaussian}]
                            [--psd aligo|NAME|PATH] [--n-chains N] [--n-prelim-loops N]
                            [--n-training-loops N] [--n-production-loops N]
+                           [--gpry-ref-bounds-rel F] [--gpry-ref-bounds-abs F]
+                           [--gpry-noise-level F] [--gpry-svm-threshold S]
+                           [--gpry-trust-region-threshold S]
 ```
 
 Flags override the configuration file; the configuration overrides the built-in defaults.
@@ -443,8 +467,9 @@ it falls back to.
 | `--outdir` | *required* | output directory, created if absent |
 | `--config` | sibling `config.json`, else built-in | run configuration |
 | `--sampler` | `hmc` | `hmc`, `mala`, `ns` (BlackJAX nested sampling), `gpry` (GP surrogate) |
-| `--likelihood` | `full` | `full`, or `marginalized_phase_distance` (analytic $$\phi_c$$ + $$D_L$$ marginal) |
-| `--domain` | `fd` | `fd` → `IMRPhenomD`, `td` → `IMRPhenomT` (both at `data.f_ref`) |
+| `--likelihood` | `full` | `full`, `marginalized_phase_distance` (analytic $$\phi_c$$ + $$D_L$$ marginal), or `marginalized_intrinsic` (4-D marginal via extrinsic importance sampling, for any waveform exposing `mode_dict()`) |
+| `--waveform` | `auto` | `auto` (PhenomD for `--domain fd`, PhenomT for `--domain td`), `phenomd`, `phenomt`, `phenomthm`, or `esigma` |
+| `--domain` | `fd` | `fd` → `IMRPhenomD`, `td` → `IMRPhenomT`/`IMRPhenomTHM` (both at `data.f_ref`); ignored when `--waveform esigma` |
 | `--network` | *from injection* | comma-separated detectors; overrides the recorded value |
 | `--noise` | *from injection* | `zero` or `gaussian` (seeded by `seeds.noise`) |
 | `--psd` | *from injection* | a name or a path; overrides the recorded value |
@@ -456,6 +481,21 @@ it falls back to.
 | `--gpry-n-initial` | `gpry.n_initial` (GPry's $$3d$$) | truth evaluations before active learning starts |
 | `--gpry-max-total` | `gpry.max_total` (500) | total truth-evaluation budget |
 | `--gpry-max-initial` | `gpry.max_initial` (200) | draws attempted while collecting the initial finite points |
+| `--gpry-ref-bounds-rel` | `gpry.ref_bounds_rel` | relative half-width (fraction of `\|truth\|`) of the box the initial training points are drawn from around the injected truth |
+| `--gpry-ref-bounds-abs` | `gpry.ref_bounds_abs` | absolute half-width floor, used where `ref_bounds_rel * \|truth\|` would be smaller (e.g. a parameter whose truth is near 0) |
+| `--gpry-noise-level` | GPry default (`1e-2`) | the GP regressor's own noise floor; raise for high-SNR targets whose log-likelihood dynamic range overwhelms the default |
+| `--gpry-svm-threshold` | GPry default | SVM infinities-classifier cutoff, e.g. `20s` (20 std. devs below the best point) |
+| `--gpry-trust-region-threshold` | off | enables a TrustRegion infinities classifier at this cutoff, e.g. `20s`, restricting acquisition to stay near the accumulated training set |
+
+`--waveform esigma` selects `ESIGMAInspiral` (aligned-spin eccentric-capable inspiral, the
+`esigma.*` config section) regardless of `--domain`, since its likelihood is evaluated in
+frequency domain either way. `--waveform phenomthm` selects `IMRPhenomTHM` — modes
+`(2,2),(2,1),(3,3),(4,4),(5,5)`, `--domain td` only — LAL-validated to ~1e-5 across a grid
+of mass ratio/spin/inclination/phase; see [`docs/constants.md`]({{ site.baseurl }}/docs/constants.html).
+The last four `--gpry-*` flags exist for populations spanning a wide SNR range, where
+GPry's own defaults (tuned for cosmological likelihoods) underfit the sharper
+log-likelihood curvature of a high-SNR CBC signal; the values follow the GPry LISA paper's
+own high-SNR SMBHB recipe.
 
 Settings with no flag — step sizes, flow architecture, `nlive`, seeds, the data
 conditioning, the priors — are reachable only through `--config`. The four chain/loop flags
@@ -512,6 +552,17 @@ $ ... --sampler ns --domain td --likelihood marginalized_phase_distance
 ValueError: marginalized_phase_distance is only supported for FD domain.
 ```
 
+`marginalized_intrinsic` is the same shape of constraint — host-side, so `hmc`/`mala` are
+rejected the same way — but its waveform requirement is a capability check rather than a
+domain check: any waveform exposing `mode_dict()` works (this is how `--waveform esigma`
+reaches a 4-D GPry-friendly likelihood despite ESIGMA having no closed-form phase/distance
+marginal of its own):
+
+```console
+$ ... --sampler hmc --likelihood marginalized_intrinsic
+ValueError: marginalized_intrinsic is host-side and incompatible with HMC/MALA.
+```
+
 So the analytic marginal pairs with `ns` or `gpry`, in `fd`:
 
 ```bash
@@ -544,6 +595,17 @@ python -m jaxpe.cli run-pe \
 python -m jaxpe.cli run-pe \
     --injection demo/inj/inj_0.json --sampler gpry --domain fd \
     --likelihood marginalized_phase_distance --outdir demo/pe_gpry
+
+# time-domain higher-mode waveform (IMRPhenomTHM)
+JAX_PLATFORMS=cpu python -m jaxpe.cli run-pe \
+    --injection demo/inj/inj_0.json --sampler hmc --domain td --waveform phenomthm \
+    --n-chains 16 --n-prelim-loops 1 --n-training-loops 3 --n-production-loops 10 \
+    --outdir demo/pe_phenomthm
+
+# ESIGMA + GP surrogate over the 4-D marginalized-intrinsic likelihood
+JAX_PLATFORMS=cpu python -m jaxpe.cli run-pe \
+    --injection demo/inj/inj_0.json --sampler gpry --waveform esigma \
+    --likelihood marginalized_intrinsic --outdir demo/pe_esigma_gpry
 ```
 
 ### What it writes

@@ -198,6 +198,16 @@ eccentric models. Not every model consumes every key.
 models used in tests and tutorials, and `mismatch_f32_f64`, which quantifies the precision
 loss discussed in the benchmark pages.
 
+`jaxpe.gw.match` supplies the standalone, PSD-weighted `inner_product`/`match`/`mismatch`
+between two frequency-domain arrays — `4 df sum_f Re[a conj(b) / psd]`, normalized for
+`match`, `1 - match` for `mismatch` — taking arrays, `psd` and `df` directly rather than a
+jaxpe likelihood object. Pure JAX, so it composes under `jax.jit`/`jax.vmap` itself; this is
+the comparison primitive the LALSuite-validation tests (`test_phenomd.py`, `test_phenomt.py`,
+`test_lalsuite_comparison.py`) are built on. Prefer *mismatch*, not an elementwise
+amplitude/phase diff, when comparing two waveforms meant to represent the same physical
+signal — XLA fuses a given model differently across jit graphs, so raw values can differ at
+the ~1e-5 level while being fully indistinguishable to inference.
+
 ### The likelihood hierarchy
 
 Two abstract roots, distinguished by *who calls them*:
