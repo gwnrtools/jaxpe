@@ -158,7 +158,9 @@ def test_tukey_window_matches_scipy():
 
 def test_imrphenomd_matches_ripple():
     pytest.importorskip("ripplegw")
-    from ripplegw.waveforms.IMRPhenomD import gen_IMRPhenomD_hphc as ripple_phenomd
+    from ripplegw.waveforms.cbc.IMRPhenomD.IMRPhenomD import (
+        gen_IMRPhenomD_hphc as ripple_phenomd,
+    )
     from jaxpe.gw import IMRPhenomD
 
     # Setup parameters

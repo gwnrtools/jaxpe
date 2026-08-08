@@ -553,6 +553,7 @@ def test_gpry_engine_routes_jax_acquisition_flag():
             "gp_acquisition" not in captured
         ), "native default must not inject an acquisition"
 
+        pytest.importorskip("blackjax")
         GPryEngine(loglike, bounds, verbose=0, jax_acquisition=True)
         assert isinstance(
             captured.get("gp_acquisition"), JAXNORA
