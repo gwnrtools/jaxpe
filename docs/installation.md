@@ -20,7 +20,12 @@ nav_order: 2
 
 ## Installing via Conda (Recommended)
 
-For the most robust installation—especially when dealing with complex dependencies like `lalsuite` and GPU acceleration—we recommend using the provided Conda environment files. These will automatically configure `lalsuite` through `conda-forge` and install `jaxpe` with its optional dependencies (`dev`, `gwdata`, and `surrogate`) using `pip`.
+For the most robust installation—especially when dealing with complex dependencies like `lalsuite` and GPU acceleration—we recommend using the provided Conda environment files. These will automatically configure `lalsuite` through `conda-forge` and install `jaxpe` with its optional dependencies (`dev`, `gwdata`, `surrogate`, and `esigma`) using `pip`.
+
+The `esigma` extra (`diffrax`, `numba`, `numbalsoda`) is needed for the `ESIGMAInspiral`
+waveform model (`--waveform esigma`); it also requires a separate editable install of
+`esigmapy-dev`, which `conda.yml`/`conda-gpu.yml` currently reference by a local path — edit
+that line to point at your own `esigmapy-dev` checkout before running `conda env create`.
 
 **For CPU:**
 ```bash

@@ -1,3 +1,10 @@
+---
+layout: default
+title: Audit — Hardcoded constants
+nav_order: 9
+parent: Ongoing
+---
+
 # Hardcoded constants audit
 
 Written after tracking down why the 300-run PE campaign's `phenomd_gpry` leg

@@ -1,3 +1,10 @@
+---
+layout: default
+title: Literature — GP-surrogate active-learning samplers in GW PE
+nav_order: 10
+parent: Ongoing
+---
+
 # GP-surrogate active-learning samplers in GW parameter estimation: a literature survey
 
 Written while diagnosing a `gpry.gp_acquisition.GPAcquisitionError` on the
