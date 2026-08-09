@@ -295,6 +295,7 @@ GPryEngine(
     options=None,                 # extra gpry.Runner kwargs, passed verbatim
     jax_acquisition=False,        # experimental JAX/BlackJAX NORA
     acquisition=None,             # native GPry acquisition, e.g. "BatchOptimizer"
+    max_restarts=2,               # in-process retries on a transient acquisition crash
 )
 ```
 
@@ -305,6 +306,17 @@ is wanted. Passing a `dict` names the parameters, an array leaves them as `x_1 â
 Beyond the protocol it also exposes **`true_logp(x)`**, which calls the *real* likelihood
 rather than the surrogate â€” the numerator of the importance weights.
 `sample(sampler=None, add_options=None)` forwards to GPry's MC sampler.
+
+**`run()` retries transient acquisition-sampler crashes.** GPry's NORA acquisition
+samples via UltraNest, which GPry does not seed, so a near-degenerate likelihood surface
+can raise `GPAcquisitionError`, `numpy.linalg.LinAlgError` ("Distances are not
+positive") or `FloatingPointError` ("not enough live points to compute variance") on
+what is empirically a one-off bad draw rather than a deterministic failure of that
+`(loglike, bounds)`. `run()` catches all three and reconstructs a fresh `gpry.Runner`
+from the original constructor arguments, retrying up to `max_restarts` times before
+re-raising; `max_restarts=0` restores the pre-retry behaviour of failing on the first
+crash. Each retry draws from numpy's already-advanced global RNG state, so it is a
+genuinely independent attempt, not a repeat of the same failure.
 
 ### `MultifidelityGaussianProcessRegressor`
 **`jaxpe.surrogate.multifidelity.MultifidelityGaussianProcessRegressor`**

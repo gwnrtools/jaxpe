@@ -126,7 +126,12 @@ combinations) run on an HTCondor pool:
    corner plots and PP plot are produced as soon as its own runs finish, without
    waiting on the other tracks. `--maxjobs`/`--track-maxjobs` default to `0` (no
    self-imposed `DAGMAN_MAX_JOBS_SUBMITTED` cap); set them explicitly only to leave
-   headroom for other users on a shared pool.
+   headroom for other users on a shared pool. The two `gpry` variants' flags include
+   `--gpry-seed-salt $(Cluster)`, so a DAGMan `RETRY` of a failed node draws an
+   independent GPry acquisition run instead of deterministically reproducing the
+   same transient UltraNest failure (see `--gpry-max-restarts` in the
+   [CLI tutorial](cli_tutorial.md#run-pe), which also retries such failures
+   in-process before a node needs to `RETRY` at all).
 3. Submit with `condor_submit_dag campaign/condor/campaign_<variant>.dag` (per track)
    or `campaign/condor/campaign.dag` (everything). `bin/condor/run_pe_job.sh` and
    `postprocess_job.sh` are the per-node wrapper scripts the generated submit files

@@ -71,6 +71,25 @@ Versions are derived from git tags by `setuptools-scm`.
   `("H1","L1")` and `("L1","H1")` gave H1 different data at the same seed — measured
   at a 130% relative change. Streams are now keyed by the detector's *name*.
 
+- **A `gpry` run that hit a transient acquisition-sampler crash lost its entire
+  accumulated training set.** GPry's NORA acquisition samples via UltraNest, which
+  GPry does not seed; a near-degenerate/flat likelihood surface (typically a
+  borderline-low-SNR injection) can make UltraNest raise `GPAcquisitionError`,
+  `LinAlgError` ("Distances are not positive") or `FloatingPointError` ("not enough
+  live points to compute variance") on what is empirically a one-off bad draw, not a
+  deterministic per-injection failure — confirmed directly by re-running an identical
+  failing invocation under a different seed and getting a clean run.
+  `GPryEngine.run()` now catches all three and reconstructs a fresh `gpry.Runner`
+  in-process, retrying up to `--gpry-max-restarts` times (default 2) before giving
+  up. `--gpry-seed-salt` folds an extra integer into the per-injection seed
+  derivation (default 0, so a standalone run stays reproducible from `--config` +
+  injection index alone); the condor campaign templates now pass `--gpry-seed-salt
+  $(Cluster)` so a DAGMan `RETRY` of a failed node draws an independent acquisition
+  RNG stream instead of deterministically reproducing the same failure.
+  `--gpry-n-resamples-before-giveup` exposes GPry's own resample budget (default:
+  GPry's 2) for low-SNR injections that exhaust it before the noise-level/threshold
+  tuning above ever comes into play.
+
 ### Added
 
 - **HTCondor DAG generator and job scripts for the PE campaign**

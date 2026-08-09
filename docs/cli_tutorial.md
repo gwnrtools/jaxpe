@@ -454,7 +454,8 @@ python -m jaxpe.cli run-pe --injection FILE --outdir DIR [--config FILE]
                            [--n-training-loops N] [--n-production-loops N]
                            [--gpry-ref-bounds-rel F] [--gpry-ref-bounds-abs F]
                            [--gpry-noise-level F] [--gpry-svm-threshold S]
-                           [--gpry-trust-region-threshold S]
+                           [--gpry-trust-region-threshold S] [--gpry-max-restarts N]
+                           [--gpry-seed-salt N] [--gpry-n-resamples-before-giveup N]
 ```
 
 Flags override the configuration file; the configuration overrides the built-in defaults.
@@ -486,6 +487,9 @@ it falls back to.
 | `--gpry-noise-level` | GPry default (`1e-2`) | the GP regressor's own noise floor; raise for high-SNR targets whose log-likelihood dynamic range overwhelms the default |
 | `--gpry-svm-threshold` | GPry default | SVM infinities-classifier cutoff, e.g. `20s` (20 std. devs below the best point) |
 | `--gpry-trust-region-threshold` | off | enables a TrustRegion infinities classifier at this cutoff, e.g. `20s`, restricting acquisition to stay near the accumulated training set |
+| `--gpry-max-restarts` | `2` | in-process retries — a fresh `gpry.Runner`, same seed derivation — on `GPAcquisitionError`/`LinAlgError`/`FloatingPointError` from a transient acquisition-sampler crash; `0` disables |
+| `--gpry-seed-salt` | `0` | extra integer folded into the per-injection GPry seed; the condor templates pass `$(Cluster)` so a DAGMan retry draws an independent run instead of reproducing the same failure |
+| `--gpry-n-resamples-before-giveup` | GPry default (`2`) | acquisition re-samples attempted before raising `GPAcquisitionError`; raise for low-SNR injections whose near-flat likelihood surface exhausts the default |
 
 `--waveform esigma` selects `ESIGMAInspiral` (aligned-spin eccentric-capable inspiral, the
 `esigma.*` config section) regardless of `--domain`, since its likelihood is evaluated in
@@ -536,6 +540,14 @@ internal termination criteria.
 > likelihood, 33 for the full 11-parameter one). Setting it below that under-trains the
 > SVM infinities classifier and produces failures that look like properties of the source
 > but are properties of the budget.
+>
+> `--gpry-max-restarts` (default `2`) makes the CLI absorb the UltraNest failures above
+> itself: on `GPAcquisitionError`/`LinAlgError`/`FloatingPointError`, `run-pe`
+> reconstructs a fresh `gpry.Runner` in-process and retries rather than exiting with a
+> lost training set. It does not help a DAGMan `RETRY` of the *same* injection under the
+> *same* seed, which reproduces the identical failure — for that, pass
+> `--gpry-seed-salt` (the condor templates use `$(Cluster)`, HTCondor's own
+> per-submission ID) so the retry draws an independent acquisition RNG stream.
 
 ### Two combinations are rejected
 
