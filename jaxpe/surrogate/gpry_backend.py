@@ -47,8 +47,12 @@ class GPryEngine:
         options: dict | None = None,
         jax_acquisition: bool = False,
         acquisition: str | dict | None = None,
+        max_restarts: int = 2,
     ):
         from gpry import Runner  # deferred: optional dependency
+
+        self._Runner = Runner
+        self.max_restarts = max_restarts
 
         if isinstance(bounds, dict):
             self.names = tuple(bounds)
@@ -86,14 +90,53 @@ class GPryEngine:
         elif acquisition is not None:
             kwargs["gp_acquisition"] = acquisition
 
-        self.runner = Runner(
-            loglike, bounds=bounds_arr, params=params, verbose=verbose, **kwargs
+        self._runner_kwargs = dict(
+            bounds=bounds_arr, params=params, verbose=verbose, **kwargs
         )
+        self._loglike = loglike
+        self.runner = Runner(loglike, **self._runner_kwargs)
 
     def run(self) -> dict:
-        """Run acquisition-training-convergence to completion; return diagnostics."""
-        self.runner.run()
-        return self.diagnostics()
+        """Run acquisition-training-convergence to completion; return diagnostics.
+
+        GPry's NORA acquisition samples via UltraNest, which GPry deliberately does
+        *not* seed (own TODO/warning: "Seeded runs are not supported for UltraNest" --
+        it would require passing our RNG into UltraNest's legacy global-``np.random``
+        API, which GPry avoids). UltraNest's own randomness is therefore governed by
+        whatever numpy's global RNG state happens to be, independent of our seed --
+        confirmed directly: two back-to-back, otherwise-identical CLI invocations of
+        the same failing low-SNR injection did not fail identically -- one raised
+        ``LinAlgError`` ("Distances are not positive", UltraNest's region-bootstrap
+        enlargement), the other ``FloatingPointError`` ("not enough live points to
+        compute variance", a sibling UltraNest region-update path) -- unlike GPry's
+        own GPAcquisitionError, which *is* seeded and reproduced deterministically
+        pre-fix. All three share the same underlying trigger (a near-degenerate/flat
+        likelihood surface producing near-duplicate points), differing only in which
+        internal check catches it -- but only GPAcquisitionError had any retry
+        protection before this. A crash here previously discarded an entire condor
+        job's accumulated truth evaluations for what is, empirically, a transient
+        draw. Retrying in-process (not just via a fresh condor job) is sufficient:
+        numpy's global RNG is stateful, so a second UltraNest call after a failed
+        one draws from already-advanced state, not a repeat.
+        """
+        import warnings
+
+        from gpry.gp_acquisition import GPAcquisitionError
+
+        attempt = 0
+        while True:
+            try:
+                self.runner.run()
+                return self.diagnostics()
+            except (GPAcquisitionError, np.linalg.LinAlgError, FloatingPointError) as e:
+                attempt += 1
+                if attempt > self.max_restarts:
+                    raise
+                warnings.warn(
+                    f"GPryEngine.run(): {type(e).__name__}: {e} -- restarting "
+                    f"from scratch ({attempt}/{self.max_restarts})."
+                )
+                self.runner = self._Runner(self._loglike, **self._runner_kwargs)
 
     def surrogate_logp(self, x) -> np.ndarray:
         """Surrogate log-posterior at (n, d) points (uniform prior: loglike + const)."""
