@@ -620,3 +620,123 @@ def test_batched_rejects_what_it_cannot_do():
             f_min=10.0,
             max_bytes=1 << 28,
         )
+
+
+def test_estimate_segment_duration_matches_esigma_t_max_in_the_x_final_to_0_limit():
+    """Cross-validates against ESIGMAInspiral's own (already-tested) chirp-time term.
+
+    ESIGMAInspiral._solve_ys/_integrate compute
+    ``1.5 * (5/256)/eta * (x_init**-4 - x_final**-4)`` (in units of t/M) for its own
+    ODE-domain cutoff x_final. estimate_segment_duration drops the x_final term
+    (merger, not ESIGMA's inner cutoff) -- i.e. it is exactly ESIGMA's own formula
+    in the x_final -> 0 limit. Uses ESIGMAInspiral's real x_final attribute (from a
+    small inspiral_end_radius, making the dropped term negligible) rather than a
+    hand-typed constant, so this is tied to the actual class, not a re-derivation.
+
+    Compares the module's private ``_newtonian_inspiral_time_seconds`` (the
+    pre-floor/cap/rounding formula ``estimate_segment_duration`` builds on)
+    directly against ESIGMA's, rather than the public function's *rounded*
+    output: power-of-2 rounding is discrete in log2-space, so it doesn't converge
+    to the unrounded value at high sampling_rate (a value just above a power-of-2
+    boundary rounds up to (up to) 2x it, regardless of resolution). The
+    rounding/floor/cap logic on top is covered by the other tests in this group.
+    """
+    from jaxpe.gw import ESIGMAInspiral
+    from jaxpe.gw.data import _newtonian_inspiral_time_seconds
+    from jaxpe.gw.waveform import MTSUN_SI
+
+    # x_final = 1/inspiral_end_radius increases (towards merger) as
+    # inspiral_end_radius shrinks towards 1 -- a *small* radius, not a large one,
+    # is what makes the dropped x_final**-4 term negligible relative to x_init**-4.
+    wf = ESIGMAInspiral(f_lower=10.0, inspiral_end_radius=2.0, n_ode_grid=8)
+    assert wf.x_final == pytest.approx(0.5)
+
+    chirp_mass, mass_ratio, f_min = 22.0, 0.7, 10.0
+    eta = mass_ratio / (1.0 + mass_ratio) ** 2
+    m_total = chirp_mass / eta**0.6
+    m_sec = m_total * MTSUN_SI
+    x_init = (m_sec * np.pi * f_min) ** (2.0 / 3.0)
+    t_max_geo = 1.0 * (5.0 / 256.0) / eta * (x_init**-4 - wf.x_final**-4)
+    esigma_seconds = t_max_geo * m_sec
+
+    mine_seconds = _newtonian_inspiral_time_seconds(
+        chirp_mass, mass_ratio, f_min, safety_margin=1.0
+    )
+
+    np.testing.assert_allclose(mine_seconds, esigma_seconds, rtol=1e-3)
+
+
+def test_estimate_segment_duration_is_independent_of_mass_ratio():
+    """Newtonian (0PN) order: eta * m_total**(5/3) == chirp_mass**(5/3) exactly, so
+    the 1/eta and m_total factors cancel -- documented, intentional, not a bug."""
+    from jaxpe.gw import estimate_segment_duration
+
+    vals = [
+        estimate_segment_duration(35.0, q, 20.0, 4096.0, duration_min=0.0)
+        for q in (0.125, 0.3, 0.5, 1.0)
+    ]
+    assert len(set(vals)) == 1, vals
+
+
+def test_estimate_segment_duration_monotone_in_chirp_mass():
+    from jaxpe.gw import estimate_segment_duration
+
+    masses = [8.0, 15.0, 30.0, 50.0, 80.0]
+    durations = [
+        estimate_segment_duration(m, 1.0, 10.0, 2048.0, duration_min=0.0)
+        for m in masses
+    ]
+    assert all(a >= b for a, b in zip(durations, durations[1:])), durations
+
+
+def test_estimate_segment_duration_is_power_of_two_samples():
+    from jaxpe.gw import estimate_segment_duration
+
+    for chirp_mass in (8.0, 22.0, 47.5, 80.0):
+        for f_min in (10.0, 20.0):
+            for sampling_rate in (1024.0, 2048.0, 4096.0):
+                d = estimate_segment_duration(chirp_mass, 0.6, f_min, sampling_rate)
+                n = round(d * sampling_rate)
+                assert n & (n - 1) == 0, (chirp_mass, f_min, sampling_rate, d, n)
+
+
+def test_estimate_segment_duration_floors_at_duration_min():
+    from jaxpe.gw import estimate_segment_duration
+
+    # very heavy binary: raw+margined estimate is far below any reasonable floor
+    d = estimate_segment_duration(
+        300.0, 1.0, 10.0, 2048.0, duration_min=4.0,
+    )
+    assert d == 4.0  # 4.0*2048=8192=2**13, already a power of 2
+
+    d2 = estimate_segment_duration(
+        300.0, 1.0, 10.0, 2048.0, duration_min=5.0,
+    )
+    # 5.0*2048=10240 is not a power of 2; must round up, not just return 5.0
+    n2 = round(d2 * 2048.0)
+    assert d2 > 5.0 and n2 & (n2 - 1) == 0
+
+
+def test_estimate_segment_duration_duration_max_is_a_pre_rounding_soft_cap():
+    from jaxpe.gw import estimate_segment_duration
+
+    # light binary: raw+margined estimate is large; cap it well below the natural
+    # rounded value and confirm the cap took effect (result much smaller than
+    # uncapped) while the power-of-2 property still holds (cap is pre-rounding).
+    uncapped = estimate_segment_duration(8.0, 1.0, 10.0, 2048.0, duration_min=0.0)
+    capped = estimate_segment_duration(
+        8.0, 1.0, 10.0, 2048.0, duration_min=0.0, duration_max=10.0,
+    )
+    assert capped < uncapped
+    n = round(capped * 2048.0)
+    assert n & (n - 1) == 0
+
+
+def test_estimate_segment_duration_reproduces_campaign_10to80_lightest_case():
+    """The campaign's own lightest injection (chirp_mass=10, f_min=10, 2048 Hz)
+    must land exactly on today's hardcoded 64s -- a no-op at the population's
+    light end, per the config's own '~30s to inspiral from 10Hz' comment."""
+    from jaxpe.gw import estimate_segment_duration
+
+    d = estimate_segment_duration(10.0, 1.0, 10.0, 2048.0)
+    assert d == 64.0

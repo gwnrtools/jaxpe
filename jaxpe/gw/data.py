@@ -28,7 +28,7 @@ from .conditioning import analysis_grid, resolve_f_max
 from .detectors import DETECTORS, gmst_from_gps
 from .likelihood import FDNetworkLikelihood, TDNetworkLikelihood
 from .psd import aligo_zdhp_psd, welch_psd
-from .waveform import WaveformModel
+from .waveform import MTSUN_SI, WaveformModel
 
 # fold_in takes a uint32; blake2b gives a stable 4-byte digest, masked to stay in
 # range. Deliberately NOT Python's hash(), which is salted per process by
@@ -55,6 +55,67 @@ def derive_noise_seed(seed: int, index: int) -> int:
     """
     payload = f"{int(seed)}:{int(index)}".encode()
     return int.from_bytes(hashlib.blake2b(payload, digest_size=4).digest(), "big")
+
+
+def _newtonian_inspiral_time_seconds(
+    chirp_mass: float, mass_ratio: float, f_min: float, safety_margin: float
+) -> float:
+    r"""Newtonian (0PN) time from ``f_min`` to merger, in seconds, times ``safety_margin``.
+
+    Generalizes the chirp-time term already used -- with the same ``1.5x`` margin
+    by convention -- in ``ESIGMAInspiral._solve_ys``/``_integrate``
+    (``jaxpe/gw/cbc_models/esigma.py``: ``1.5 * (5/256)/eta * (x_init**-4 -
+    x_final**-4)``, in units of t/M), dropping ESIGMA's own ``x_final**-4`` term
+    since this estimates time to *merger*, not ESIGMA's inner ODE cutoff --
+    exactly ESIGMA's own formula in the x_final -> 0 limit. ``esigma.py``'s own
+    computation is left untouched -- this is a separate, general-purpose estimate.
+
+    At this leading order the result does not depend on ``mass_ratio``:
+    algebraically ``eta * m_total**(5/3) == chirp_mass**(5/3)`` exactly, so the
+    ``1/eta`` and ``m_total`` factors cancel to a chirp_mass-only expression.
+    ``mass_ratio`` is kept in the signature anyway -- callers already hold
+    ``(chirp_mass, mass_ratio)`` pairs, it matches ``ESIGMAInspiral``'s own
+    parameterization, and a future higher-PN-order correction would reintroduce
+    the dependence without a signature change.
+    """
+    eta = mass_ratio / (1.0 + mass_ratio) ** 2
+    m_total = chirp_mass / eta**0.6
+    m_sec = m_total * MTSUN_SI
+    x_init = (m_sec * np.pi * f_min) ** (2.0 / 3.0)
+    return safety_margin * (5.0 / 256.0) / eta * x_init**-4 * m_sec
+
+
+def estimate_segment_duration(
+    chirp_mass: float,
+    mass_ratio: float,
+    f_min: float,
+    sampling_rate: float,
+    *,
+    safety_margin: float = 1.5,
+    duration_min: float = 4.0,
+    duration_max: float | None = None,
+) -> float:
+    r"""Conservative analysis-segment duration for one injection, from its own mass.
+
+    Margins :func:`_newtonian_inspiral_time_seconds` (see its docstring for the
+    formula and the ESIGMA connection), floors/caps it, then rounds up so
+    ``duration * sampling_rate`` is a power of two (cheap radix-2 FFTs in every
+    likelihood call). ``duration_min`` is an exact floor post-rounding, since
+    rounding only ever increases duration. ``duration_max``, if given, clamps the
+    pre-rounding estimate only -- the returned value can exceed it slightly to
+    preserve the power-of-2 property.
+    """
+    t_raw = _newtonian_inspiral_time_seconds(
+        chirp_mass, mass_ratio, f_min, safety_margin
+    )
+
+    t_clamped = max(t_raw, duration_min)
+    if duration_max is not None:
+        t_clamped = min(t_clamped, duration_max)
+
+    n = max(int(np.ceil(t_clamped * sampling_rate)), 1)
+    n_pow2 = 1 << (n - 1).bit_length()
+    return n_pow2 / sampling_rate
 
 
 def noise_key(seed: int, detector: str = ""):

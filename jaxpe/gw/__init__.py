@@ -9,6 +9,7 @@ from .conditioning import (
 from .data import (
     derive_noise_seed,
     distance_for_target_snr,
+    estimate_segment_duration,
     fetch_open_strain,
     likelihood_from_strain,
     make_injection,
@@ -91,6 +92,7 @@ __all__ = [
     "simulate_noise_fd",
     "simulate_noise_fd_jax",
     "derive_noise_seed",
+    "estimate_segment_duration",
     "noise_key",
     "network_snr",
     "distance_for_target_snr",
