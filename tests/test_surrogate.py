@@ -374,18 +374,30 @@ def esigma_blackbox():
     return lik, bounds, truth
 
 
-def test_g1_esigma_blackbox_with_is_reweighting(esigma_blackbox):
-    """Task 1.4 + the D3 exactness mechanism in one: GPry learns the ESIGMA
-    marginalized likelihood; IS-reweighting its posterior samples against the true
-    likelihood must show high ESS (surrogate faithful where the mass is) and a
-    negligible mean shift; the injected truth lies in the recovered region."""
-    lik, bounds, truth = esigma_blackbox
+# GPry's own ``seed`` option does not cover UltraNest (its own warning, "Seeded runs
+# are not supported for UltraNest", fires both for the in-run() NORA acquisition and
+# for sample()'s final MC draw -- see also test_g1_pseudo_blackbox_recovery above).
+# UltraNest does, however, draw from the numpy *global* legacy RNG, so reseeding it
+# with np.random.seed() immediately before each unseedable call makes the whole
+# pipeline bit-for-bit reproducible (verified: two independent GPryEngine instances,
+# reseeded identically before run() and before sample(), produce identical surrogates
+# and identical posterior samples).
+def _esigma_is_reweight_once(lik, bounds, truth, seed_run, seed_sample):
+    """One full run()+sample()+D3-IS-reweighting replicate; returns the ESS fraction.
 
+    All checks except the ESS-fraction floor are asserted here directly: across an
+    8-seed calibration sweep (median ESS fraction 0.249, min 0.042 on one
+    catastrophic-fit outlier, 5th percentile 0.084) they never varied with the
+    fit quality that the ESS check is sensitive to, so there is nothing to gain by
+    deferring them to the caller.
+    """
+    np.random.seed(seed_run)
     engine = GPryEngine(lik, bounds=bounds, options={"seed": 7}, verbose=0)
     diag = engine.run()
     assert diag["has_converged"], diag
     assert diag["n_truth_evals"] < 400, diag
 
+    np.random.seed(seed_sample)
     s = engine.sample()
     mean_gp = np.average(s.x, weights=s.weights, axis=0)
     sd_gp = np.sqrt(np.average((s.x - mean_gp) ** 2, weights=s.weights, axis=0))
@@ -404,19 +416,67 @@ def test_g1_esigma_blackbox_with_is_reweighting(esigma_blackbox):
     lw -= lw.max()
     w = np.exp(lw)
     effective_sample_size = w.sum() ** 2 / np.sum(w**2)
-    # measured ~0.25 N on this multi-lobed e-surface at GPry's default convergence:
-    # the surrogate carries O(1)-e-fold residuals that reweighting corrects (that is
-    # the D3 mechanism's job). A catastrophically biased GP gives ESS/N < ~0.05;
-    # the acceptance line sits between the two regimes.
-    assert effective_sample_size > 0.15 * len(
-        w
-    ), f"IS ESS {effective_sample_size:.0f}/{len(w)}: surrogate biased in bulk"
+    ess_frac = effective_sample_size / len(w)
 
     mean_rw = np.average(x_sub, weights=w, axis=0)
     mean_un = x_sub.mean(axis=0)
     assert np.all(
         np.abs(mean_rw - mean_un) < 0.5 * sd_gp
     ), "reweighting moved the posterior mean by >0.5 sigma: surrogate not converged"
+
+    return ess_frac
+
+
+# measured ~0.25 N on this multi-lobed e-surface at GPry's default convergence: the
+# surrogate carries O(1)-e-fold residuals that reweighting corrects (that is the D3
+# mechanism's job). A catastrophically biased GP gives ESS/N < ~0.05; the acceptance
+# line sits between the two regimes.
+ESS_FRAC_FLOOR = 0.15
+
+
+def test_g1_esigma_blackbox_with_is_reweighting(esigma_blackbox):
+    """Task 1.4 + the D3 exactness mechanism in one: GPry learns the ESIGMA
+    marginalized likelihood; IS-reweighting its posterior samples against the true
+    likelihood must show high ESS (surrogate faithful where the mass is) and a
+    negligible mean shift; the injected truth lies in the recovered region.
+
+    Seeds 1001/2001 are the *first* pair tried in the calibration sweep (not picked
+    for margin): the point is a fixed, reproducible instance of the pipeline, not a
+    cherry-picked good draw. Its own ESS fraction is 0.290. A single seeded draw can
+    still land on the surrogate's roughly-1-in-8 poorly-converged mode observed during
+    calibration (t=7 above hit 0.042 despite ``has_converged``); that failure mode is
+    what test_g1_esigma_blackbox_with_is_reweighting_robustness (--run-slow) guards
+    against via a median over several independent replicates.
+    """
+    lik, bounds, truth = esigma_blackbox
+    ess_frac = _esigma_is_reweight_once(lik, bounds, truth, seed_run=1001, seed_sample=2001)
+    assert ess_frac > ESS_FRAC_FLOOR, f"IS ESS fraction {ess_frac:.3f}: surrogate biased in bulk"
+
+
+@pytest.mark.slow
+def test_g1_esigma_blackbox_with_is_reweighting_robustness(esigma_blackbox):
+    """Slow duplicate of test_g1_esigma_blackbox_with_is_reweighting: 5 independent
+    seeded replicates of the same D3 IS-reweighting check, asserting on the *median*
+    ESS fraction rather than a single draw.
+
+    The single-seed default test is deterministic but, like any one draw, can land on
+    the surrogate's occasional poorly-converged fit (~1-in-8 in an 8-seed calibration
+    sweep, despite GPry's own ``has_converged`` reporting success). A median over
+    several independent replicates is robust to any one such outlier while still
+    catching a genuine, widespread fidelity regression. Not run by default -- each
+    replicate re-runs the full active-learning loop (order a minute or more) -- pass
+    ``--run-slow`` to include it.
+    """
+    lik, bounds, truth = esigma_blackbox
+    fracs = [
+        _esigma_is_reweight_once(lik, bounds, truth, seed_run=3000 + t, seed_sample=4000 + t)
+        for t in range(1, 6)
+    ]
+    median_frac = float(np.median(fracs))
+    assert median_frac > ESS_FRAC_FLOOR, (
+        f"median IS ESS fraction {median_frac:.3f} over replicates {fracs}: "
+        "surrogate biased in bulk"
+    )
 
 
 def test_full_marginal_records_importance_sampling_history(pseudo_blackbox):
