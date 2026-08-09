@@ -1,0 +1,105 @@
+{
+  "_about": "Same 300-run PE method-comparison campaign as campaign_10to80_aligned.json (PhenomD+HMC, PhenomD+Gpry (marginalized_phase_distance), ESIGMA+Gpry (marginalized_intrinsic)), but with data.adaptive_duration on: analysis segment length is derived per injection from its own chirp_mass (jaxpe.gw.estimate_segment_duration), instead of one fixed worst-case duration for every injection in the population.",
+  "_costs": "data.duration below (64s) is now advisory only -- unused when adaptive_duration is true, kept as documentation of what the fixed-duration campaign (campaign_10to80_aligned.json) used, and as the fallback shape validation expects. The real per-injection duration is Newtonian time-from-f_min-to-merger * duration_safety_margin, floored at duration_min and rounded up so duration*sampling_rate is a power of 2 (radix-2 FFT). At this population's light end (chirp_mass=10, q=1, the ~30s-to-inspiral corner the fixed 64s was originally sized for) the estimate still rounds to exactly 64s -- a no-op there. At the heavy end (chirp_mass=80) it floors at duration_min=4.0s: 16x shorter than the fixed campaign's uniform 64s, which is where most of this config's compute savings comes from (fewer FFT/likelihood-evaluation samples per call, and for the ESIGMA track, a shorter ODE integration window).",
+
+  "data": {
+    "duration": 64.0,
+    "adaptive_duration": true,
+    "duration_safety_margin": 1.5,
+    "duration_min": 4.0,
+    "duration_max": null,
+    "sampling_rate": 2048.0,
+    "f_min": 10.0,
+    "f_max": null,
+    "f_ref": 10.0,
+    "post_trigger": 2.0,
+    "tukey_alpha": 0.1
+  },
+
+  "prior": {
+    "_note": "Injections are drawn directly from this prior (injection.parameters below is identical), so every recovered parameter's prior is exactly the population it was drawn from, and every entry is uniform -- which is why the GPry likelihood branches in cli.py can skip adding an explicit prior term.",
+    "chirp_mass": { "dist": "uniform", "low": 10.0, "high": 80.0 },
+    "mass_ratio": { "dist": "uniform", "low": 0.125, "high": 1.0 },
+    "spin1z": { "dist": "uniform", "low": -0.5, "high": 0.5 },
+    "spin2z": { "dist": "uniform", "low": -0.5, "high": 0.5 },
+    "luminosity_distance": { "dist": "powerlaw", "alpha": 2.0, "low": 200.0, "high": 3000.0 },
+    "inclination": { "dist": "sine", "low": 0.0, "high": 3.141592653589793 },
+    "phase": { "dist": "uniform", "low": 0.0, "high": 6.283185307179586 },
+    "ra": { "dist": "uniform", "low": 0.0, "high": 6.283185307179586 },
+    "dec": { "dist": "cosine", "low": -1.5707963267948966, "high": 1.5707963267948966 },
+    "psi": { "dist": "uniform", "low": 0.0, "high": 3.141592653589793 },
+    "geocent_time": { "dist": "uniform", "low": -0.1, "high": 0.1, "relative_to_trigger": true }
+  },
+
+  "injection": {
+    "geocent_time": 1126259462.4,
+    "parameters": "prior",
+    "fiducial": {
+      "chirp_mass": 30.0,
+      "mass_ratio": 0.8,
+      "spin1z": 0.0,
+      "spin2z": 0.0,
+      "luminosity_distance": 700.0,
+      "inclination": 0.0,
+      "phase": 0.0,
+      "ra": 0.0,
+      "dec": 0.0,
+      "psi": 0.0
+    }
+  },
+
+  "seeds": {
+    "_note": "injection is fixed so all three PE variants share the same 100 injections; noise is unused (--noise zero).",
+    "injection": 20260807,
+    "noise": 20260807,
+    "sampler": 20260807,
+    "ns": 20260807,
+    "gpry": 20260807
+  },
+
+  "kernel": {
+    "hmc": { "step_size": 0.01, "n_leapfrog": 10 },
+    "mala": { "step_size": 0.01 }
+  },
+
+  "sampler": {
+    "_note": "Starting point for HMC; retune against observed CPU wall-clock in the smoke test.",
+    "n_chains": 128,
+    "n_prelim_loops": 1,
+    "n_training_loops": 8,
+    "n_production_loops": 50,
+    "n_local_steps": 100,
+    "n_global_steps": 50,
+    "local_thin": 5
+  },
+
+  "ns": {
+    "nlive": 1000,
+    "num_repeats": 5,
+    "precision_criterion": 0.01,
+    "nprior": null,
+    "max_ncalls": null,
+    "verbosity": 1
+  },
+
+  "gpry": {
+    "_note": "n_initial null -> GPry's own 3*n_dim (12 for the 4-D marginalized likelihoods used here). max_total/max_initial as production_bbh.json; retune in the smoke test.",
+    "n_initial": null,
+    "max_total": 2000,
+    "max_initial": 500,
+    "acquisition": null,
+    "ref_bounds_rel": 0.01,
+    "ref_bounds_abs": 0.1
+  },
+
+  "esigma": {
+    "modes": [[2, 2], [3, 3]],
+    "rad_pn_order": 8,
+    "mode_pn_order": 8,
+    "ode_eps": 1e-7,
+    "n_ode_grid": 2048,
+    "max_ode_steps": 32768,
+    "taper_on_seconds": 0.05,
+    "taper_off_seconds": 0.02
+  }
+}

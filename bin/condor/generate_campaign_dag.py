@@ -59,7 +59,7 @@ VARIANTS = {
     "phenomd_hmc": {
         "flags": "--sampler hmc --domain fd --likelihood full",
         "request_cpus": PE_REQUEST_CPUS,
-        # Measured ~9.8GB resident on the smoke-test run (128 chains, 40s@2048Hz
+        # Measured ~9.8GB resident on the smoke-test run (128 chains, 64s@2048Hz
         # data) -- above an original 8GB guess; sized here with real headroom.
         "request_memory": "16GB",
     },
