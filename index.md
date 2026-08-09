@@ -7,6 +7,8 @@ has_children: true
 
 # `jaxpe`: Accelerating Gravitational-Wave Parameter Estimation via Normalizing-Flow-Enhanced Gradient MCMC
 
+![Illustration of a compact-binary gravitational-wave signal]({{ '/docs/assets/banner.png' | relative_url }})
+
 ### I. INTRODUCTION
 
 The direct observation of gravitational waves from coalescing compact binaries [1] necessitates highly accurate and computationally efficient parameter estimation frameworks. The fundamental objective is to solve an inverse problem: given a noisy interferometric strain dataset $$d(t)$$, compute the posterior probability measure $$\pi (\boldsymbol{\theta} \mid d)$$ over the parameters $$\boldsymbol{\theta} \in \mathcal{M}$$ characterizing the astrophysical source, where $$\mathcal{M}$$ denotes the $$D$$-dimensional differentiable parameter manifold.
