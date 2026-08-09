@@ -171,6 +171,14 @@ DEFAULT_CONFIG: dict = {
         "f_ref": 20.0,  # frequency at which spins and phase are defined
         "post_trigger": 2.0,  # seconds of data after the trigger time
         "tukey_alpha": 0.1,  # window roll-off fraction
+        # Opt-in per-injection duration (see jaxpe.gw.estimate_segment_duration).
+        # When True, `duration` above is advisory/unused: the CLI derives the
+        # actual duration per injection from its own chirp_mass, and records it
+        # in the injection's own metadata for reproducibility.
+        "adaptive_duration": False,
+        "duration_safety_margin": 1.5,  # matches ESIGMAInspiral's own margin
+        "duration_min": 4.0,  # matches this section's own `duration` default
+        "duration_max": None,  # None -> uncapped
     },
     # The distributions the sampler explores. Both spin entries are read, but
     # bbh_priors-style aligned-spin models share one range across components, so
@@ -725,7 +733,39 @@ def _validate_data(data: dict, errors: list, warnings: list) -> None:
             errors.append(
                 f"data.f_max={f_max} Hz exceeds the Nyquist frequency {nyquist} Hz"
             )
-    if post_trigger is not None and duration is not None and post_trigger >= duration:
+    adaptive = bool(data["adaptive_duration"])
+    safety_margin = _positive(
+        data["duration_safety_margin"], "data.duration_safety_margin", errors
+    )
+    duration_min = _positive(data["duration_min"], "data.duration_min", errors)
+    duration_max = data["duration_max"]
+    if duration_max is not None:
+        duration_max = _positive(duration_max, "data.duration_max", errors)
+        if (
+            duration_max is not None
+            and duration_min is not None
+            and duration_max < duration_min
+        ):
+            errors.append(
+                f"data.duration_max={duration_max} s must be >= "
+                f"data.duration_min={duration_min} s"
+            )
+
+    if adaptive:
+        # `duration` is advisory/unused in this mode -- the real per-injection
+        # value can be as short as duration_min, so that (not the static
+        # `duration`) is the bound post_trigger must clear.
+        if (
+            post_trigger is not None
+            and duration_min is not None
+            and post_trigger >= duration_min
+        ):
+            errors.append(
+                f"data.post_trigger={post_trigger} s must be shorter than "
+                f"data.duration_min={duration_min} s (the shortest duration "
+                "data.adaptive_duration can produce)"
+            )
+    elif post_trigger is not None and duration is not None and post_trigger >= duration:
         errors.append(
             f"data.post_trigger={post_trigger} s must be shorter than "
             f"data.duration={duration} s"

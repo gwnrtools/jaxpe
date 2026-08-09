@@ -167,6 +167,13 @@ def test_shorthand_range_means_uniform(tmp_path):
         ({"sampler": {"n_production_loops": 0}}, "no production loops"),
         ({"gpry": {"n_initial": 900, "max_total": 100}}, "never start"),
         ({"seeds": {"sampler": "forty-two"}}, "integer or null"),
+        ({"data": {"duration_safety_margin": -1.0}}, "duration_safety_margin"),
+        ({"data": {"duration_min": "nope"}}, "duration_min"),
+        ({"data": {"duration_min": 4.0, "duration_max": 2.0}}, ">="),
+        (
+            {"data": {"adaptive_duration": True, "duration_min": 2.0, "post_trigger": 3.0}},
+            "shorter than",
+        ),
     ],
 )
 def test_bad_config_is_rejected(tmp_path, patch, expected):
@@ -174,6 +181,34 @@ def test_bad_config_is_rejected(tmp_path, patch, expected):
     with pytest.raises(rc.ConfigError) as exc:
         rc.load_config(path)
     assert expected in str(exc.value)
+
+
+def test_adaptive_duration_relaxes_the_static_duration_check(tmp_path):
+    """A static `duration` shorter than post_trigger is normally rejected -- but is
+    advisory/unused under adaptive_duration, so must not block loading."""
+    path = write(
+        tmp_path,
+        {
+            "data": {
+                "adaptive_duration": True,
+                "duration": 1.0,
+                "duration_min": 4.0,
+                "post_trigger": 2.0,
+            }
+        },
+    )
+    cfg, _ = rc.load_config(path)
+    assert cfg["data"]["adaptive_duration"] is True
+    assert cfg["data"]["duration"] == 1.0  # unchanged, just unused
+
+
+def test_adaptive_duration_still_checks_post_trigger_against_duration_min(tmp_path):
+    path = write(
+        tmp_path,
+        {"data": {"adaptive_duration": True, "duration_min": 4.0, "post_trigger": 5.0}},
+    )
+    with pytest.raises(rc.ConfigError, match="duration_min"):
+        rc.load_config(path)
 
 
 def test_injection_outside_prior_is_rejected(tmp_path):
@@ -395,7 +430,15 @@ def test_dumped_default_config_round_trips(tmp_path):
     assert cfg == reference
 
 
-@pytest.mark.parametrize("name", ["production_bbh", "pp_campaign"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "production_bbh",
+        "pp_campaign",
+        "campaign_10to80_aligned",
+        "campaign_10to80_aligned_adaptive",
+    ],
+)
 def test_shipped_example_configs_are_valid(name):
     root = __import__("pathlib").Path(__file__).resolve().parent.parent
     path = root / "examples" / "configs" / f"{name}.json"
