@@ -32,6 +32,9 @@ present behaviour, the API Reference is authoritative.
   [`jaxpe.surrogate`]({{ site.baseurl }}/docs/api/surrogate.html).
 - [Design — Relative binning]({{ site.baseurl }}/docs/ongoing/relative_binning_design.html):
   heterodyned likelihoods in the frequency and time domains.
+- [Design — GWTC real-event analysis]({{ site.baseurl }}/docs/ongoing/gwtc_event_analysis_design.html):
+  event selection, parallel data/PSD fetching with a local cache, and running PE
+  (full or extrinsic-marginalized likelihood) against real GWOSC strain.
 - [Status — Relative binning implementation]({{ site.baseurl }}/docs/ongoing/relative_binning_status.html):
   what of that design is built and validated.
 - [Audit — Hardcoded constants]({{ site.baseurl }}/docs/constants.html): every hardcoded
