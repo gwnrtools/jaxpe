@@ -42,6 +42,7 @@ from jaxpe.gw import (
     analysis_grid,
     derive_noise_seed,
     distance_for_target_snr,
+    estimate_segment_duration,
     make_injection,
 )
 from jaxpe.gw.external_models import ModesData
@@ -93,6 +94,26 @@ def _dist_bounds_for_marginalization(prior_box, name="luminosity_distance"):
     return (lo, hi)
 
 
+def _resolve_duration(data_cfg: dict, chirp_mass: float, mass_ratio: float) -> float:
+    """Analysis-segment duration for one injection.
+
+    ``data.adaptive_duration`` (default off) opts into deriving this per injection
+    from its own mass via ``estimate_segment_duration``; otherwise this is just
+    ``data.duration``, unchanged from every run before this existed.
+    """
+    if not data_cfg.get("adaptive_duration", False):
+        return float(data_cfg["duration"])
+    return estimate_segment_duration(
+        float(chirp_mass),
+        float(mass_ratio),
+        data_cfg["f_min"],
+        data_cfg["sampling_rate"],
+        safety_margin=data_cfg["duration_safety_margin"],
+        duration_min=data_cfg["duration_min"],
+        duration_max=data_cfg["duration_max"],
+    )
+
+
 def load_run_config(path, *, inherit_from=None, label="configuration"):
     """Resolve the configuration for a command and report its warnings.
 
@@ -142,6 +163,7 @@ def resolve_psd(spec):
 def generate_injections(args):
     print("Generating injections...")
     cfg = load_run_config(args.config)
+    data_cfg = cfg["data"]
 
     # Everything that can refuse the run happens before the output directory is
     # created, so a rejected invocation leaves nothing behind.
@@ -198,7 +220,6 @@ def generate_injections(args):
     snr_waveform = None
     snr_keys = None
     if args.target_snr_range is not None:
-        data_cfg = cfg["data"]
         if args.target_snr_waveform == "esigma":
             esigma_cfg = dict(cfg["esigma"])
             esigma_cfg["modes"] = [tuple(m) for m in esigma_cfg["modes"]]
@@ -217,9 +238,14 @@ def generate_injections(args):
             else runconfig.sample_parameters(cfg, keys[i])
         )
 
+        # Resolved per injection so a wide mass prior doesn't pay one fixed,
+        # worst-case-sized segment for every injection -- see estimate_segment_duration.
+        duration = _resolve_duration(
+            data_cfg, injection_params["chirp_mass"], injection_params["mass_ratio"]
+        )
+
         target_snr = None
         if snr_waveform is not None:
-            data_cfg = cfg["data"]
             snr_lo, snr_hi = args.target_snr_range
             target_snr = float(
                 jax.random.uniform(snr_keys[i], (), minval=snr_lo, maxval=snr_hi)
@@ -233,7 +259,7 @@ def generate_injections(args):
                 snr_waveform,
                 injection_params,
                 detector_names=args.network.split(","),
-                duration=data_cfg["duration"],
+                duration=duration,
                 sampling_rate=data_cfg["sampling_rate"],
                 f_min=data_cfg["f_min"],
                 f_max=data_cfg["f_max"],
@@ -253,6 +279,11 @@ def generate_injections(args):
         # recorded, so the realisation is pinned by the artifact and survives any
         # later change to the derivation. Written even for --noise zero, so switching
         # to gaussian at run-pe time still gets a distinct stream per injection.
+        #
+        # duration is likewise recorded even when adaptive_duration is off (it's
+        # just data_cfg["duration"] then, inert) -- under adaptive_duration it's
+        # this injection's own estimate, and recording it lets run-pe reproduce
+        # exactly this duration even if the estimator formula changes later.
         injection_params["metadata"] = {
             "network": args.network,
             "noise": args.noise,
@@ -261,6 +292,7 @@ def generate_injections(args):
             "index": i,
             "noise_seed": derive_noise_seed(cfg["seeds"]["noise"], i),
             "fiducial": bool(args.fiducial),
+            "duration": duration,
         }
         if target_snr is not None:
             injection_params["metadata"]["target_snr"] = target_snr
@@ -321,6 +353,19 @@ def run_pe(args):
         noise_seed = derive_noise_seed(cfg["seeds"]["noise"], meta.get("index", 0))
 
     data_cfg = cfg["data"]
+    # Prefer the duration the set was generated with (reproduces exactly what
+    # generate-injections resolved even if the estimator formula changes later);
+    # fall back to resolving it fresh for hand-crafted injection files that never
+    # went through generate-injections. Mirrors the noise_seed precedent above,
+    # scoped to adaptive_duration only -- the non-adaptive default path is
+    # untouched (_resolve_duration just returns data_cfg["duration"] there).
+    if data_cfg.get("adaptive_duration", False) and meta.get("duration") is not None:
+        duration = float(meta["duration"])
+    else:
+        duration = _resolve_duration(
+            data_cfg, injection_params["chirp_mass"], injection_params["mass_ratio"]
+        )
+
     # Trigger-relative priors are anchored on *this* injection's time, so a set
     # generated at another epoch still analyses correctly.
     trigger = float(
@@ -332,7 +377,7 @@ def run_pe(args):
     print(f"Loaded injection params: {injection_params}")
     print(f"Network {network}, noise {noise}, psd {psd_spec}")
     print(
-        f"Data: {data_cfg['duration']} s @ {data_cfg['sampling_rate']} Hz, "
+        f"Data: {duration} s @ {data_cfg['sampling_rate']} Hz, "
         f"f_min={data_cfg['f_min']} Hz, f_ref={data_cfg['f_ref']} Hz"
     )
 
@@ -359,7 +404,7 @@ def run_pe(args):
         waveform,
         injection_params,
         detector_names=network.split(","),
-        duration=data_cfg["duration"],
+        duration=duration,
         sampling_rate=data_cfg["sampling_rate"],
         f_min=data_cfg["f_min"],
         f_max=data_cfg["f_max"],
@@ -431,7 +476,7 @@ def run_pe(args):
         }
         times = analysis_grid(
             trigger,
-            data_cfg["duration"],
+            duration,
             data_cfg["sampling_rate"],
             data_cfg["post_trigger"],
         )[0]
@@ -799,7 +844,7 @@ def run_pe(args):
         "network": network,
         "noise": noise,
         "psd": psd_spec,
-        "duration": data_cfg["duration"],
+        "duration": duration,
         "sampling_rate": data_cfg["sampling_rate"],
         "f_min": data_cfg["f_min"],
         "f_ref": data_cfg["f_ref"],

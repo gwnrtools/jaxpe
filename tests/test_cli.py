@@ -158,6 +158,53 @@ def test_cli_noise_seeds_are_reproducible(tmp_path):
     assert seeds[0] == seeds[1], f"campaign is not reproducible: {seeds}"
 
 
+def test_cli_adaptive_duration_gives_different_masses_different_grids(tmp_path):
+    """A light and a heavy injection under data.adaptive_duration must get
+    different (shorter-for-heavier) analysis durations, each a valid
+    power-of-2-samples value -- and the recorded duration must match what
+    estimate_segment_duration would compute for that mass."""
+    from jaxpe.gw import estimate_segment_duration
+
+    f_min, sampling_rate = 10.0, 2048.0
+    durations = {}
+    for label, chirp_mass in (("light", 10.0), ("heavy", 80.0)):
+        cfg_path = tmp_path / f"{label}.json"
+        cfg_path.write_text(
+            json.dumps(
+                {
+                    "data": {
+                        "adaptive_duration": True,
+                        "f_min": f_min,
+                        "sampling_rate": sampling_rate,
+                    },
+                    "prior": {"chirp_mass": [5.0, 90.0]},
+                    "injection": {
+                        "parameters": {
+                            "chirp_mass": {"dist": "fixed", "value": chirp_mass},
+                            "mass_ratio": {"dist": "fixed", "value": 1.0},
+                        }
+                    },
+                }
+            )
+        )
+        outdir = tmp_path / label
+        # No --fiducial: that draws from injection.fiducial (a fixed GW150914-like
+        # reference binary), not injection.parameters -- the "fixed" dist above
+        # only takes effect via the normal sample_parameters draw.
+        run_command(
+            f"{sys.executable} -m jaxpe.cli generate-injections --config {cfg_path} "
+            f"--n-injections 1 --outdir {outdir}"
+        )
+        meta = json.loads((outdir / "inj_0.json").read_text())["metadata"]
+        durations[label] = meta["duration"]
+        n = round(meta["duration"] * sampling_rate)
+        assert n & (n - 1) == 0, f"{label}: duration*sampling_rate not a power of 2"
+        expected = estimate_segment_duration(chirp_mass, 1.0, f_min, sampling_rate)
+        assert meta["duration"] == expected
+
+    assert durations["heavy"] < durations["light"], durations
+
+
 def test_cli_rejects_a_broken_config(tmp_path):
     """A typo must stop the run, not silently leave a default in place."""
     cfg_path = tmp_path / "bad.json"
@@ -236,6 +283,55 @@ def test_cli_run_pe_inherits_the_generation_config(tmp_path):
     # The embedded config must describe the run, including the flag overrides.
     assert recorded["config"]["kernel"]["hmc"]["n_leapfrog"] == 4
     assert recorded["config"]["sampler"]["n_chains"] == 2
+
+
+@pytest.mark.cli
+def test_cli_run_pe_uses_the_recorded_adaptive_duration(tmp_path):
+    """Generation-time SNR/grid and run-time analysis must use the same duration.
+
+    Under data.adaptive_duration, run-pe must analyse at the exact duration
+    generate-injections recorded in the injection's metadata, not recompute one
+    that could in principle drift from it.
+    """
+    outdir = tmp_path / "out"
+    cfg_path = tmp_path / "run.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "data": {
+                    "adaptive_duration": True,
+                    "sampling_rate": 2048.0,
+                    "f_min": 10.0,
+                    "f_ref": 20.0,
+                },
+                "prior": {"chirp_mass": [5.0, 90.0]},
+                "injection": {
+                    "parameters": {
+                        "chirp_mass": {"dist": "fixed", "value": 45.0},
+                        "mass_ratio": {"dist": "fixed", "value": 1.0},
+                    }
+                },
+                "kernel": {"hmc": {"step_size": 0.005, "n_leapfrog": 4}},
+            }
+        )
+    )
+    run_command(
+        f"{sys.executable} -m jaxpe.cli generate-injections --config {cfg_path} "
+        f"--network H1,L1 --noise zero --psd aligo "
+        f"--n-injections 1 --outdir {outdir}"
+    )
+    recorded_duration = json.loads((outdir / "inj_0.json").read_text())["metadata"][
+        "duration"
+    ]
+
+    run_command(
+        f"JAX_PLATFORMS=cpu {sys.executable} -m jaxpe.cli run-pe "
+        f"--injection {outdir}/inj_0.json --sampler hmc --domain fd --likelihood full "
+        f"--n-chains 2 --n-prelim-loops 1 --n-training-loops 1 --n-production-loops 1 "
+        f"--outdir {outdir}"
+    )
+    recorded = json.loads((outdir / "run_config.json").read_text())
+    assert recorded["duration"] == recorded_duration
 
 
 @pytest.mark.cli
