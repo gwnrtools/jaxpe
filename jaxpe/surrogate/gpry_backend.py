@@ -50,9 +50,15 @@ class GPryEngine:
         max_restarts: int = 2,
     ):
         from gpry import Runner  # deferred: optional dependency
+        from gpry.gp_acquisition import GPAcquisitionError
 
         self._Runner = Runner
         self.max_restarts = max_restarts
+        # Shared by run() and sample() -- both call into UltraNest-backed MC sampling
+        # (Runner.run()'s own internal convergence-check sampling, and
+        # Runner.generate_mc_sample() directly) and can hit the same transient
+        # UltraNest draw failures; see run()'s docstring.
+        self._transient_errors = (GPAcquisitionError, np.linalg.LinAlgError, FloatingPointError)
 
         if isinstance(bounds, dict):
             self.names = tuple(bounds)
@@ -121,14 +127,12 @@ class GPryEngine:
         """
         import warnings
 
-        from gpry.gp_acquisition import GPAcquisitionError
-
         attempt = 0
         while True:
             try:
                 self.runner.run()
                 return self.diagnostics()
-            except (GPAcquisitionError, np.linalg.LinAlgError, FloatingPointError) as e:
+            except self._transient_errors as e:
                 attempt += 1
                 if attempt > self.max_restarts:
                     raise
@@ -152,8 +156,30 @@ class GPryEngine:
         return np.asarray([float(self.runner.logp_truth(p)) for p in pts])
 
     def sample(self, sampler=None, add_options=None) -> SurrogateSamples:
-        """MC-sample the surrogate posterior (GPry's nested-sampler interfaces)."""
-        self.runner.generate_mc_sample(sampler=sampler, add_options=add_options)
+        """MC-sample the surrogate posterior (GPry's nested-sampler interfaces).
+
+        Same transient-UltraNest-failure retry as run() (see its docstring) --
+        confirmed directly: a run whose run() converged cleanly (no restart needed)
+        still crashed here, in generate_mc_sample(), a separate UltraNest call not
+        covered by run()'s own try/except. Unlike run(), a failure here does *not*
+        rebuild the Runner: the GP surrogate is already fit and valid, only the
+        nested-sampling draw *from* it needs a fresh attempt.
+        """
+        import warnings
+
+        attempt = 0
+        while True:
+            try:
+                self.runner.generate_mc_sample(sampler=sampler, add_options=add_options)
+                break
+            except self._transient_errors as e:
+                attempt += 1
+                if attempt > self.max_restarts:
+                    raise
+                warnings.warn(
+                    f"GPryEngine.sample(): {type(e).__name__}: {e} -- retrying "
+                    f"({attempt}/{self.max_restarts})."
+                )
         s = self.runner.last_mc_samples()
         x = np.asarray(s["X"])
         w = np.ones(len(x)) if s["w"] is None else np.asarray(s["w"])
