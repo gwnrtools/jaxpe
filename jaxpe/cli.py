@@ -264,7 +264,9 @@ def generate_injections(args):
         }
         if target_snr is not None:
             injection_params["metadata"]["target_snr"] = target_snr
-            injection_params["metadata"]["target_snr_waveform"] = args.target_snr_waveform
+            injection_params["metadata"][
+                "target_snr_waveform"
+            ] = args.target_snr_waveform
         ipath = outdir / f"inj_{i}.json"
         with open(ipath, "w") as f:
             json.dump(injection_params, f, indent=2)
@@ -428,7 +430,10 @@ def run_pe(args):
             "mean_anomaly": injection_params.get("mean_anomaly", 0.0),
         }
         times = analysis_grid(
-            trigger, data_cfg["duration"], data_cfg["sampling_rate"], data_cfg["post_trigger"]
+            trigger,
+            data_cfg["duration"],
+            data_cfg["sampling_rate"],
+            data_cfg["post_trigger"],
         )[0]
         times_j = jnp.asarray(times)
 
@@ -685,9 +690,37 @@ def run_pe(args):
             "n_initial": n_initial,
             "max_initial": gpry_cfg["max_initial"],
         }
+        if args.gpry_n_resamples_before_giveup is not None:
+            gpry_opts["n_resamples_before_giveup"] = args.gpry_n_resamples_before_giveup
         effective["gpry"] = {**gpry_cfg, "n_initial": n_initial}
+        if args.gpry_n_resamples_before_giveup is not None:
+            effective["gpry"][
+                "n_resamples_before_giveup"
+            ] = args.gpry_n_resamples_before_giveup
+        # Derived per-injection like noise_seed above -- cfg["seeds"]["gpry"] used
+        # directly would give every injection in a campaign an identical acquisition
+        # RNG stream. GPry's NORA acquisition is seeded stochastic: confirmed directly
+        # that a borderline low-SNR injection's GPAcquisitionError ("returning no
+        # values after N re-tries") is a seed-dependent near-miss, not a deterministic
+        # structural failure -- the identical injection/config/flags converged cleanly
+        # under a different seed.
+        #
+        # --gpry-seed-salt folds in an extra integer, defaulting to 0 (pure
+        # index-based reproducibility for a standalone/debug run). The per-injection
+        # derivation above is still a pure function of the injection index alone, so
+        # a DAGMan RETRY of the *same* injection -- same index, same base seed --
+        # reproduces the identical draw and the identical failure (confirmed: 3 of 8
+        # jobs manually re-run after the index-derivation fix above still failed
+        # identically on their first attempt under it). condor/*.sub now passes
+        # --gpry-seed-salt $(Cluster) -- HTCondor's own per-submission cluster ID,
+        # confirmed fresh on every DAGMan retry (each gets a new ClusterId, unlike
+        # the node name/index, which is stable across retries) -- so a retry is a
+        # genuinely independent draw instead of a guaranteed repeat.
+        gpry_seed = derive_noise_seed(
+            cfg["seeds"]["gpry"], meta.get("index", 0) + args.gpry_seed_salt
+        )
         engine_options = {
-            "seed": cfg["seeds"]["gpry"],
+            "seed": gpry_seed,
             "ref_bounds": np.array(ref_bounds_arr),
             "options": gpry_opts,
         }
@@ -697,7 +730,10 @@ def run_pe(args):
                 "noise_level": args.gpry_noise_level,
             }
             effective["gpry"]["noise_level"] = args.gpry_noise_level
-        if args.gpry_svm_threshold is not None or args.gpry_trust_region_threshold is not None:
+        if (
+            args.gpry_svm_threshold is not None
+            or args.gpry_trust_region_threshold is not None
+        ):
             classifier = {}
             if args.gpry_svm_threshold is not None:
                 classifier["svm"] = {"threshold": args.gpry_svm_threshold}
@@ -706,9 +742,9 @@ def run_pe(args):
                 classifier["trust_region"] = {
                     "threshold": args.gpry_trust_region_threshold
                 }
-                effective["gpry"]["trust_region_threshold"] = (
-                    args.gpry_trust_region_threshold
-                )
+                effective["gpry"][
+                    "trust_region_threshold"
+                ] = args.gpry_trust_region_threshold
             engine_options.setdefault("surrogate", {})[
                 "infinities_classifier"
             ] = classifier
@@ -717,6 +753,7 @@ def run_pe(args):
             bounds=bounds_dict,
             acquisition=gpry_cfg["acquisition"],
             options=engine_options,
+            max_restarts=args.gpry_max_restarts,
         )
         gpry_diagnostics = engine.run()
         print(f"GPry diagnostics: {gpry_diagnostics}")
@@ -1162,6 +1199,47 @@ def main():
         "(e.g. '20s'), restricting acquisition to stay near the accumulated "
         "training set. Unset by default (matches upstream); the LISA GPry paper "
         "enabled this for its high-SNR SMBHB case.",
+    )
+    parser_run.add_argument(
+        "--gpry-seed-salt",
+        type=int,
+        default=0,
+        help="gpry: extra integer folded into the per-injection GPry seed derivation "
+        "(default 0: pure reproducibility from --config + injection index alone). "
+        "condor/*.sub pass HTCondor's own $(Cluster) here, so a DAGMan RETRY of the "
+        "same injection draws an independent acquisition RNG stream instead of "
+        "deterministically reproducing the same failure (see the seed-derivation "
+        "comment in run_pe).",
+    )
+    parser_run.add_argument(
+        "--gpry-max-restarts",
+        type=int,
+        default=2,
+        help="gpry: how many times to reconstruct a fresh gpry.Runner and restart "
+        "from scratch, in-process, if a run raises GPAcquisitionError, "
+        "numpy.linalg.LinAlgError ('Distances are not positive'), or "
+        "FloatingPointError ('not enough live points to compute variance') -- all "
+        "three from UltraNest's region-update/bootstrap, GPry's NORA acquisition "
+        "sampler. All are transient-draw failures on a near-degenerate likelihood "
+        "surface (near-duplicate acquisition points), not deterministic "
+        "per-injection failures -- confirmed directly (two otherwise-identical runs "
+        "of the same injection hit two different ones of these). UltraNest is not "
+        "seeded by GPry itself (a GPry limitation, not something --gpry-seed-salt "
+        "reaches), so even a fixed seed doesn't make a restart repeat the same "
+        "crash. Default 2 (3 total attempts); 0 disables restart (fail on the "
+        "first crash, as before this existed).",
+    )
+    parser_run.add_argument(
+        "--gpry-n-resamples-before-giveup",
+        type=int,
+        default=None,
+        help="gpry: how many times the acquisition step re-samples after proposing "
+        "too few usable (non-duplicate, not-already-trained) points before raising "
+        "GPAcquisitionError (default: GPry's own 2). Low-SNR injections -- a near-flat "
+        "likelihood surface -- can exhaust the default within the first few acquisition "
+        "steps even after the noise-level/threshold tuning that fixes high-SNR runs, "
+        "since the failure here is the acquisition optimizer repeatedly landing on "
+        "already-trained points rather than anything about the GP's noise model.",
     )
     parser_run.add_argument(
         "--outdir", type=str, required=True, help="Output directory for PE results"
