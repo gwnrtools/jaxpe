@@ -93,11 +93,11 @@ jaxpe process-samples pe_results/raw_samples.npz
 
 ---
 
-## 5. Production Campaigns on Synthetic Injections (`bin/slurm/`, `bin/condor/`, `bin/postprocess_campaign.py`)
+## 5. Production Campaign Workflows on Synthetic Injections (`bin/slurm/`, `bin/condor/`, `bin/postprocess_campaign.py`)
 
-For large method-comparison campaigns on synthetic injections (many synthetic injections × several waveform/sampler combinations), `jaxpe` provides generators for both **SLURM GPU clusters** (`bin/slurm/`) and **HTCondor CPU pools** (`bin/condor/`).
+For large method-comparison campaign workflows on synthetic injections (many synthetic injections × several waveform/sampler combinations), `jaxpe` provides workflow generators for both **SLURM GPU clusters** (`bin/slurm/`) and **HTCondor CPU pools** (`bin/condor/`).
 
-**[➡️ Full Synthetic Injection Campaign & Cluster Orchestration Guide](campaign_guide.md)**
+**[➡️ Full Synthetic Injection Campaign Workflow & Cluster Orchestration Guide](campaign_guide.md)**
 
 ### SLURM GPU Campaigns (`bin/slurm/`)
 Generate job array submit files (`.slurm`) and orchestration scripts:
