@@ -93,42 +93,45 @@ jaxpe process-samples pe_results/raw_samples.npz
 
 ---
 
-## 5. Production Campaigns (`bin/condor/`, `bin/postprocess_campaign.py`)
+## 5. Production Campaigns on Synthetic Injections (`bin/slurm/`, `bin/condor/`, `bin/postprocess_campaign.py`)
 
-For a large method-comparison campaign (many injections × several waveform/sampler
-combinations) run on an HTCondor pool:
+For large method-comparison campaigns on synthetic injections (many synthetic injections × several waveform/sampler combinations), `jaxpe` provides generators for both **SLURM GPU clusters** (`bin/slurm/`) and **HTCondor CPU pools** (`bin/condor/`).
 
-1. Generate the shared injection set once, outside the DAG — it is fast
-   (<0.1% of PE wall time) and deterministic, so it does not need to be a job:
+**[➡️ Full Synthetic Injection Campaign & Cluster Orchestration Guide](campaign_guide.md)**
+
+### SLURM GPU Campaigns (`bin/slurm/`)
+Generate job array submit files (`.slurm`) and orchestration scripts:
+```bash
+python bin/slurm/generate_campaign_slurm.py \
+    --config examples/configs/campaign_10to80_aligned.json \
+    --injections-dir campaign_gpu/injections \
+    --results-dir campaign_gpu/results \
+    --slurm-dir campaign_gpu/slurm \
+    --report-dir campaign_gpu/report \
+    --n-injections 100 --partition gpu
+```
+Submit using the generated helper:
+```bash
+bash campaign_gpu/slurm/submit_all.sh
+```
+
+### HTCondor Campaigns (`bin/condor/`)
+1. Generate the shared injection set once:
    ```bash
    jaxpe generate-injections --config examples/configs/campaign_10to80_aligned.json \
        --n-injections 100 --network H1,L1 --noise zero --psd aligo \
        --outdir campaign/injections
    ```
 2. **`bin/condor/generate_campaign_dag.py`** writes the submit files and DAG(s) for the
-   PhenomD+HMC / PhenomD+GPry / ESIGMA+GPry(marginalized_intrinsic) comparison, all
-   analysing the same injection set:
+   PhenomD+HMC / PhenomD+GPry / ESIGMA+GPry(marginalized_intrinsic) comparison:
    ```bash
    python bin/condor/generate_campaign_dag.py \
        --config examples/configs/campaign_10to80_aligned.json \
        --injections-dir campaign/injections --results-dir campaign/results \
        --n-injections 100 --condor-dir campaign/condor
    ```
-   This emits: a `smoke.dag` covering injection 0 of each variant (the required
-   single-job debug pass before a full submission); the combined `campaign.dag` with
-   all PE jobs — mutually independent, since each only reads its own pre-generated
-   injection file — plus a final `POSTPROCESS` node that reports across all three
-   tracks once every job has finished or failed; and one `campaign_<variant>.dag` per
-   track, letting a track be submitted and run to completion independently of the
-   others (useful since `phenomd_hmc`, the only variant without GPry's own
-   convergence-based early stopping, is typically much slower than the other two).
-   Each per-track DAG carries its own `POSTPROCESS_<variant>` node, so that track's
-   corner plots and PP plot are produced as soon as its own runs finish, without
-   waiting on the other tracks. `--maxjobs`/`--track-maxjobs` default to `0` (no
-   self-imposed `DAGMAN_MAX_JOBS_SUBMITTED` cap); set them explicitly only to leave
-   headroom for other users on a shared pool.
 3. Submit with `condor_submit_dag campaign/condor/campaign_<variant>.dag` (per track)
-   or `campaign/condor/campaign.dag` (everything). `bin/condor/run_pe_job.sh` and
+   or `condor_submit_dag campaign/condor/campaign.dag` (all tracks). `bin/condor/run_pe_job.sh` and
    `postprocess_job.sh` are the per-node wrapper scripts the generated submit files
    invoke.
 4. **`bin/postprocess_campaign.py`** builds the report by itself if you want to
